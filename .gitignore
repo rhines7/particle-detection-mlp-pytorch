@@ -1,0 +1,32 @@
+# Raw data (see data/README.md)
+data/all_train.csv
+data/*.gz
+data/*.csv
+
+# Pipeline caches (regenerated locally); keep summary JSON/CSV for README/report
+artifacts/*
+!artifacts/section2_results.json
+!artifacts/section3_hyperparameter_table.csv
+*.npy
+*.npz
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Jupyter
+.ipynb_checkpoints/
+*_executed.ipynb
+
+# LaTeX build artifacts
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.synctex.gz
+
+# OS
+.DS_Store
+Thumbs.db
