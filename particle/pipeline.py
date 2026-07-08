@@ -13,11 +13,17 @@ import torch
 from sklearn.metrics import classification_report
 
 from particle import config
-from particle.io import collect_stratified_row_indices, load_feature_blocks_for_indices, print_data_summary
+from particle.io import (
+    load_feature_splits_single_pass,
+    load_or_cache_class_indices,
+    print_data_summary,
+)
 from particle.model import (
-    ACTIVATION_BY_NAME,
+    checkpoint_path,
     get_device,
+    load_model_from_checkpoint,
     make_loaders,
+    make_test_loader,
     test_predictions,
     train_one_run,
 )
@@ -29,18 +35,20 @@ from particle.preprocess import (
 )
 from particle.viz import (
     export_figures_from_results,
-    export_static_confusion_matrices,
     save_confusion_matrices,
 )
 
 
 def prepare_arrays(data_path: Path) -> None:
     print("--- Prepare data ---")
-    idx0, idx1 = collect_stratified_row_indices(data_path)
+    idx0, idx1 = load_or_cache_class_indices(data_path, config.ARTIFACT_DIR)
     print("Class 0 rows:", len(idx0), "| Class 1 rows:", len(idx1))
     total = len(idx0) + len(idx1)
     if total < config.N_ROWS - 1000:
-        raise ValueError(f"CSV has {total} rows; expected at least {config.N_ROWS - 1000}")
+        raise ValueError(
+            f"CSV has {total} rows; expected at least {config.N_ROWS - 1000} "
+            f"(UCI HIGGS has 11,000,000). See data/README.md."
+        )
 
     train_pool_idx, test_idx, y_train_pool, y_test = build_train_test_indices(
         idx0, idx1, config.N_TRAIN_POOL, config.N_TEST, seed=config.RANDOM_SEED
@@ -49,9 +57,9 @@ def prepare_arrays(data_path: Path) -> None:
         train_pool_idx, y_train_pool, config.N_VAL, seed=config.RANDOM_SEED + 1
     )
 
-    X_train_fit = load_feature_blocks_for_indices(data_path, fit_idx)
-    X_val = load_feature_blocks_for_indices(data_path, val_idx)
-    X_test = load_feature_blocks_for_indices(data_path, test_idx)
+    X_train_fit, X_val, X_test = load_feature_splits_single_pass(
+        data_path, fit_idx, val_idx, test_idx
+    )
 
     assert np.isfinite(X_train_fit).all()
     mean, std = zscore_fit(X_train_fit)
@@ -97,7 +105,7 @@ def train_all_models(*, quick: bool = False) -> list[dict]:
         torch.cuda.manual_seed_all(config.RANDOM_SEED)
 
     train_loader, val_loader, test_loader = make_loaders(
-        X_train, y_train, X_val, y_val, X_test, y_test
+        X_train, y_train, X_val, y_val, X_test, y_test, device=device
     )
     in_dim = X_train.shape[1]
     rows: list[dict] = []
@@ -107,6 +115,7 @@ def train_all_models(*, quick: bool = False) -> list[dict]:
         row = train_one_run(
             run_name, hidden, "ReLU", "size_ladder",
             train_loader, val_loader, test_loader, device, in_dim,
+            save_checkpoint_file=True,
         )
         rows.append(row)
         print(f"epochs={row['epochs_trained']} time={row['train_seconds']:.1f}s test_acc={row['test_acc']:.4f}")
@@ -116,6 +125,7 @@ def train_all_models(*, quick: bool = False) -> list[dict]:
         row = train_one_run(
             run_name, config.MODERATE_HIDDEN, act_name, "activation",
             train_loader, val_loader, test_loader, device, in_dim,
+            save_checkpoint_file=True,
         )
         rows.append(row)
         print(f"epochs={row['epochs_trained']} time={row['train_seconds']:.1f}s test_acc={row['test_acc']:.4f}")
@@ -130,16 +140,17 @@ def train_all_models(*, quick: bool = False) -> list[dict]:
 def write_hyperparameter_table(rows: list[dict], quick: bool = False) -> None:
     out = config.HYPERPARAM_CSV_QUICK if quick else config.HYPERPARAM_CSV
     headers = [
-        "name", "tag", "hidden_layers", "activation", "trainable_params",
+        "name", "tag", "hidden_layers", "activation", "dropout", "trainable_params",
         "batch_size", "lr", "weight_decay", "early_stopping_patience",
         "max_epochs_cap", "epochs_trained", "train_seconds",
-        "best_val_loss", "train_acc_final", "val_acc_final", "test_acc", "test_loss",
+        "best_val_loss", "best_val_acc", "train_acc_final", "val_acc_final",
+        "test_acc", "test_loss",
     ]
     with out.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(headers)
         for r in rows:
-            w.writerow([r[h] for h in headers])
+            w.writerow([r.get(h, "") for h in headers])
     print("Wrote", out)
 
 
@@ -147,27 +158,18 @@ def evaluate_best_worst(rows: list[dict]) -> None:
     print("--- Best / worst confusion matrices ---")
     best = max(rows, key=lambda r: r["test_acc"])
     worst = min(rows, key=lambda r: r["test_acc"])
-    X_train, y_train, X_val, y_val, X_test, y_test = load_prepared_arrays()
+    _, _, _, _, X_test, y_test = load_prepared_arrays()
     device = get_device()
-    train_loader, val_loader, test_loader = make_loaders(
-        X_train, y_train, X_val, y_val, X_test, y_test
-    )
-    in_dim = X_train.shape[1]
+    test_loader = make_test_loader(X_test, y_test, device=device)
 
     for label, spec in [("best", best), ("worst", worst)]:
-        print(f"\n{'=' * 60}\n{label.upper()} — {spec['name']}\n{'=' * 60}")
-        _row, model = train_one_run(
-            spec["name"],
-            spec["hidden_layers"],
-            spec["activation"],
-            f"eval_{label}",
-            train_loader,
-            val_loader,
-            test_loader,
-            device,
-            in_dim,
-            return_model=True,
-        )
+        print(f"\n{'=' * 60}\n{label.upper()}: {spec['name']}\n{'=' * 60}")
+        ckpt = checkpoint_path(spec["name"])
+        if not ckpt.is_file():
+            raise FileNotFoundError(
+                f"Missing checkpoint {ckpt}; run training with checkpoint saving enabled."
+            )
+        model = load_model_from_checkpoint(ckpt, device)
         y_true, y_pred = test_predictions(model, test_loader, device)
         print(classification_report(y_true, y_pred, digits=4))
         out = save_confusion_matrices(y_true, y_pred, label, spec["name"])
@@ -179,8 +181,6 @@ def export_figures() -> None:
         raise FileNotFoundError(f"Missing {config.RESULTS_JSON}; run training first.")
     paths = export_figures_from_results(config.RESULTS_JSON)
     for p in paths:
-        print("Saved", p)
-    for p in export_static_confusion_matrices():
         print("Saved", p)
 
 
@@ -244,3 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     else:
         print("Quick run complete; committed figures/metrics unchanged.")
     print("--- Done ---")
+
+
+if __name__ == "__main__":
+    main()

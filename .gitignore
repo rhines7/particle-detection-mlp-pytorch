@@ -1,5 +1,6 @@
 # Raw data (see data/README.md)
-data/all_train.csv
+data/HIGGS.csv
+data/HIGGS.csv.gz
 data/*.gz
 data/*.csv
 

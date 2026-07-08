@@ -16,7 +16,7 @@
 \captionsetup{labelfont=bf,font=small}
 \graphicspath{{../figures/}}
 
-\title{Binary Particle Detection from Collider-Style Features Using Feedforward Neural Networks}
+\title{Higgs Boson Signal Classification with Feedforward Neural Networks}
 \author{Robert Hines}
 \date{March 2026}
 
@@ -25,43 +25,45 @@
 
 \section{Introduction}
 
-This report addresses a binary classification task in high-energy physics: predict \emph{detection} (label~$1$) versus \emph{non-detection} (label~$0$) of a candidate signal from a large tabular dataset of engineered features. The analysis uses a single CSV containing seven million labeled rows with 28 numeric inputs (features \texttt{f0}--\texttt{f26} and \texttt{mass}). The modeling stack is implemented in Python with \textbf{PyTorch}. Every neural network is trained with \textbf{validation-based early stopping}: training halts when validation loss fails to improve for a fixed patience, and the best checkpoint is restored before test evaluation.
+This report addresses binary classification on the UCI HIGGS dataset~\cite{dataset,higgs}: distinguish Higgs boson signal (label~$1$) from background (label~$0$) using 28 simulated kinematic features from Monte Carlo collisions. The public CSV contains 11 million labeled rows with no header; column~0 is the class label and columns 1--28 are numeric inputs. The modeling stack is implemented in Python with PyTorch~\cite{pytorch}. Every neural network is trained with validation-based early stopping~\cite{earlystop}: training halts when validation loss fails to improve for a fixed patience, and the best checkpoint is restored before test evaluation.
 
-The empirical design includes \textbf{five} multilayer perceptrons (MLPs) of strictly increasing hidden capacity (ReLU in all hidden layers), followed by \textbf{three} additional MLPs of moderate fixed topology with different \textbf{hidden-only} activations (ReLU, Tanh, GELU). Hyperparameters (including architecture) are summarized in a single table. The held-out test set supports classification reports and confusion matrices for the best- and worst-accuracy configurations. Figures relate \textbf{test accuracy} to \textbf{wall-clock training time} and parameter count.
+The empirical design includes five multilayer perceptrons (MLPs) of strictly increasing hidden capacity (ReLU in all hidden layers), followed by three additional MLPs of moderate fixed topology with different hidden-only activations (ReLU, Tanh, GELU). Hyperparameters, including architecture, are summarized in a single table. The held-out test set supports classification reports and confusion matrices for the best- and worst-accuracy configurations. Figures relate test accuracy to wall-clock training time and parameter count.
 
 \section{Data and Preprocessing}
 
 \subsection{Scale and inputs}
 
-The raw file contains \textbf{7{,}000{,}000} data rows plus one header row. Each row has a floating-point \texttt{label} and 28 continuous features. Exploratory analysis on a large prefix showed finite values and approximate balance between classes (near 50/50), so no class reweighting was applied beyond stratified splitting.
+The UCI HIGGS file contains 11{,}000{,}000 data rows and no header line. Each row has a floating-point label in column~0 and 28 continuous features in columns 1--28 (21 low-level kinematic measurements and 7 derived high-level mass features). Exploratory analysis on a large prefix showed finite values and approximate balance between classes, so no class reweighting was applied beyond stratified splitting.
 
 \subsection{Imputation}
 
-\textbf{No imputation} was applied: no missing (NaN) or infinite values were found in stratified training/validation/test slices used for modeling. Had missingness appeared, a train-only statistic (e.g., median per feature) would have been fit on the training portion to avoid leakage.
+No imputation was applied: no missing (NaN) or infinite values were found in stratified training, validation, or test slices used for modeling. Had missingness appeared, a train-only statistic (e.g., median per feature) would have been fit on the training portion to avoid leakage.
 
 \subsection{Train, validation, and test splits}
 
-A \textbf{stratified} split first reserves \textbf{800{,}000} rows for the \emph{training pool} and \textbf{20{,}000} for the \textbf{final test} set (10{,}000 per class in expectation). From the 800{,}000 training-pool rows, a second stratified split yields \textbf{720{,}000} \emph{fit} rows and \textbf{80{,}000} \emph{validation} rows. The validation split is used exclusively for early stopping and monitoring; the 20{,}000 test rows are not used for hyperparameter decisions.
+A stratified split first reserves 2{,}000{,}000 rows for the training pool and 20{,}000 for the final test set (10{,}000 per class in expectation). From the 2{,}000{,}000 training-pool rows, a second stratified split yields 1{,}920{,}000 fit rows and 80{,}000 validation rows. The validation split is used exclusively for early stopping and monitoring; the 20{,}000 test rows are not used for hyperparameter decisions. Using a larger training pool than a minimal subsample improves accuracy while keeping the same held-out test protocol.
 
 \subsection{Normalization}
 
-Features were standardized to zero mean and unit variance using parameters estimated on the \textbf{720k fit} subset only (column means and standard deviations, with a small floor on standard deviation to avoid division by near-zero). The same linear transformation was applied to validation and test matrices.
+Features were standardized to zero mean and unit variance using parameters estimated on the 1.92M fit subset only (column means and standard deviations, with a small floor on standard deviation to avoid division by near-zero). The same linear transformation was applied to validation and test matrices.
 
 \subsection{Artifacts}
 
-Z-scored arrays and labels are written as NumPy binaries locally (\texttt{artifacts/*.npy}, gitignored) together with stored scaler vectors for reproducibility. Summary metrics are committed as JSON and CSV under \texttt{artifacts/}.
+Z-scored arrays and labels are written as NumPy binaries locally (\texttt{artifacts/*.npy}, gitignored) together with stored scaler vectors for reproducibility. Summary metrics are committed as JSON and CSV under \texttt{artifacts/}. Model checkpoints for confusion-matrix evaluation are saved under \texttt{artifacts/checkpoints/}.
 
 \section{Neural Network Methodology}
 
-All models are fully connected networks: for hidden widths $h_1,\ldots,h_L$, the map is $\mathbf{x} \mapsto \text{output logit}$, with a \textbf{single logit} and binary cross-entropy with logits (\texttt{BCEWithLogitsLoss}). Hidden layers use the specified activation; the output layer is linear (logit), with probability $\sigma(\text{logit})$ at inference. Optimization uses \textbf{Adam} with learning rate $0.001$, weight decay $10^{-5}$, batch size \textbf{4096}, and a maximum of \textbf{60} epochs per run. \textbf{Early stopping} monitors \textbf{validation loss} with patience \textbf{5} epochs and minimum improvement $10^{-4}$; the weights achieving the lowest validation loss are restored before reporting train/val/test loss and accuracy.
+All models are fully connected networks: for hidden widths $h_1,\ldots,h_L$, the map is $\mathbf{x} \mapsto \text{output logit}$, with a single output logit and binary cross-entropy with logits (\texttt{BCEWithLogitsLoss}). Hidden layers use the specified activation; the output layer is linear (logit), with probability $\sigma(\text{logit})$ at inference. Optimization uses Adam~\cite{adam} with learning rate $0.001$, weight decay $10^{-5}$, batch size 8192, and a maximum of 60 epochs per run (30 for the two smallest ladder members). A ReduceLROnPlateau scheduler halves the learning rate when validation loss plateaus. Dropout ($p=0.1$) is applied after hidden activations on S3 through S5 and on all activation-ablation runs; S1 and S2 omit dropout to retain a clear underfit baseline. Early stopping monitors validation loss with patience 5 epochs and minimum improvement $10^{-4}$; when validation loss is flat, the checkpoint with higher validation accuracy is preferred. Training uses mixed precision on CUDA when available.
 
 Training wall-clock time (seconds) is measured per run (GPU recommended). Times scale with hardware, batch size, and early-stopping exit epoch count.
 
 \section{Architecture Ladder and Activation Study}
 
-\textbf{Size ladder (five networks):} Hidden layers and widths were increased monotonically: $[32]$, $[64]$, $[128,64]$, $[256,128,64]$, $[512,256,128,64]$, all with \textbf{ReLU} hidden activations.
+\paragraph{Size ladder (five networks).}
+Hidden layers and widths were increased monotonically: $[32]$, $[64]$, $[128,64]$, $[256,128,64]$, $[512,256,128,64]$, all with ReLU hidden activations.
 
-\textbf{Activation ablation (three networks):} A fixed moderate architecture $[128,64]$ was trained with hidden \textbf{ReLU}, \textbf{Tanh}, and \textbf{GELU}, leaving the output layer unchanged.
+\paragraph{Activation ablation (three networks).}
+A fixed moderate architecture $[128,64]$ was trained with hidden ReLU, Tanh, and GELU~\cite{gelu}, leaving the output layer unchanged.
 
 \section{Hyperparameter and Results Summary}
 
@@ -77,51 +79,55 @@ Table~\ref{tab:hp} lists all eight runs: architecture (hidden widths and depth),
 \toprule
 Run & Hidden layers & Act. & Params & Epochs & Time (s) & Test acc. \\
 \midrule
-S1\_1x32        & $[32]$               & ReLU & 961      & 57 & 381.0 & 0.8716 \\
-S2\_1x64        & $[64]$               & ReLU & 1\,921   & 53 & 356.3 & 0.8737 \\
-S3\_2x128\_64   & $[128,64]$           & ReLU & 12\,033  & 30 & 213.6 & 0.8794 \\
-S4\_3x256\_128\_64 & $[256,128,64]$    & ReLU & 48\,641  & 30 & 233.2 & 0.8818 \\
-S5\_4x512\_256\_128\_64 & $[512,256,128,64]$ & ReLU & 187\,393 & 21 & 204.9 & 0.8815 \\
-Act\_ReLU       & $[128,64]$           & ReLU & 12\,033  & 57 & 399.5 & 0.8817 \\
-Act\_Tanh       & $[128,64]$           & Tanh & 12\,033  & 53 & 372.1 & 0.8798 \\
-Act\_GELU       & $[128,64]$           & GELU & 12\,033  & 55 & 388.2 & \textbf{0.8834} \\
+S1\_1x32        & $[32]$               & ReLU & 961      & 30 & 525.0 & 0.7270 \\
+S2\_1x64        & $[64]$               & ReLU & 1\,921   & 30 & 524.5 & 0.7353 \\
+S3\_2x128\_64   & $[128,64]$           & ReLU & 12\,033  & 60 & 1380.7 & 0.7613 \\
+S4\_3x256\_128\_64 & $[256,128,64]$    & ReLU & 48\,641  & 60 & 1881.9 & 0.7674 \\
+S5\_4x512\_256\_128\_64 & $[512,256,128,64]$ & ReLU & 187\,393 & 31 & 1529.5 & \textbf{0.7712} \\
+Act\_ReLU       & $[128,64]$           & ReLU & 12\,033  & 58 & 1309.2 & 0.7586 \\
+Act\_Tanh       & $[128,64]$           & Tanh & 12\,033  & 60 & 1139.6 & 0.7504 \\
+Act\_GELU       & $[128,64]$           & GELU & 12\,033  & 60 & 1126.6 & 0.7598 \\
 \bottomrule
 \end{tabular}
 \end{table}
 \FloatBarrier
 
-Among the size ladder, accuracy increases sharply from S1 to S3 then plateaus; the deepest/widest model (S5) does not improve on S4 on the test set, suggesting \emph{diminishing returns} relative to the tabular signal. Among activations at $[128,64]$, GELU achieves the best validation loss and test accuracy.
+Among the size ladder, accuracy rises from S1 through S5; the largest network achieves the best test score. S1 and S2 ran to the 30-epoch cap; S3, S4, and the activation runs trained for 58 to 60 epochs. S5 stopped at epoch 31 once validation loss plateaued. Among activations at $[128,64]$, test accuracy spans 0.7504 to 0.7598; GELU and ReLU are competitive, with Tanh slightly lower.
+
+\subsection{Benchmark context}
+
+Published deep-learning baselines on UCI HIGGS often use the full 10.5M training rows and larger architectures~\cite{higgs}. This project prioritizes a reproducible eight-model comparison (size ladder plus activation study) on a 2M-row stratified pool with a fixed 20k test set. The resulting $\sim$77\% test accuracy is below literature SOTA but improves on a smaller 800k-pool protocol ($\sim$75\%) while preserving the same evaluation design.
 
 \section{Classification Reports and Confusion Matrices}
 
-For the \textbf{best} configuration (Act\_GELU) and \textbf{worst} by test accuracy in Table~\ref{tab:hp} (S1\_1x32), models were retrained under the same protocol and evaluated on the 20{,}000 test samples. Table~\ref{tab:reports} summarizes precision, recall, and F1 per class. Overall accuracy can differ slightly from Table~\ref{tab:hp} due to stochastic optimization across independent training runs.
+For the best configuration (S5\_4x512\_256\_128\_64) and worst by test accuracy in Table~\ref{tab:hp} (S1\_1x32), saved checkpoints from the main training run were evaluated on the 20{,}000 test samples. Table~\ref{tab:reports} summarizes precision, recall, and F1 per class.
 
 \begin{table}[!htbp]
 \centering
-\caption{Per-class metrics on the held-out test set (retrained best vs.\ worst models).}
+\caption{Per-class metrics on the held-out test set (best vs.\ worst checkpoints).}
 \label{tab:reports}
 \begin{tabular}{llcccc}
 \toprule
 Model & Class & Prec. & Recall & F1 & Support \\
 \midrule
-Act\_GELU (best) & 0 & 0.9004 & 0.8604 & 0.8799 & 10\,000 \\
-Act\_GELU (best) & 1 & 0.8663 & 0.9048 & 0.8851 & 10\,000 \\
+S5\_4x512\_256\_128\_64 (best) & 0 & 0.7655 & 0.7819 & 0.7736 & 10\,000 \\
+S5\_4x512\_256\_128\_64 (best) & 1 & 0.7771 & 0.7605 & 0.7687 & 10\,000 \\
 \midrule
-S1\_1x32 (worst) & 0 & 0.8936 & 0.8407 & 0.8663 & 10\,000 \\
-S1\_1x32 (worst) & 1 & 0.8496 & 0.8999 & 0.8740 & 10\,000 \\
+S1\_1x32 (worst) & 0 & 0.7268 & 0.7275 & 0.7271 & 10\,000 \\
+S1\_1x32 (worst) & 1 & 0.7272 & 0.7265 & 0.7269 & 10\,000 \\
 \midrule
-\multicolumn{6}{l}{Overall accuracy (GELU): 0.8826;\quad (S1): 0.8703} \\
+\multicolumn{6}{l}{Overall accuracy (S5): 0.7712;\quad (S1): 0.7270} \\
 \bottomrule
 \end{tabular}
 \end{table}
 \FloatBarrier
 
-\noindent The best model makes fewer errors overall. Confusion matrices are shown in Figures~\ref{fig:cm_best}--\ref{fig:cm_worst}.
+The best model makes fewer errors overall. Confusion matrices are shown in Figures~\ref{fig:cm_best}--\ref{fig:cm_worst}.
 
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.55\textwidth]{confusion_matrix_best.png}
-\caption{Confusion matrix for Act\_GELU (best): rows true class, columns predicted class.}
+\caption{Confusion matrix for S5\_4x512\_256\_128\_64 (best): rows true class, columns predicted class.}
 \label{fig:cm_best}
 \end{figure}
 
@@ -136,11 +142,11 @@ S1\_1x32 (worst) & 1 & 0.8496 & 0.8999 & 0.8740 & 10\,000 \\
 
 \section{Discussion: Accuracy versus Speed and Compute}
 
-Training time is \textbf{not} monotone in network size because early stopping exits at different epoch counts. The smallest network (S1\_1x32) ran many epochs before stopping ($\sim$57) and required one of the longest wall-clock times ($\sim$381\,s), yet reached the lowest test accuracy. Larger networks in the ladder often stopped earlier (e.g., S5 in 21 epochs, $\sim$205\,s) while achieving higher accuracy than S1--S2. Thus \textbf{parameter count and wall-clock time do not align trivially}: a compact network can cost more time if optimization requires more passes through the data before validation loss plateaus.
+Training time is not monotone in network size because early stopping exits at different epoch counts. S1 and S2 required the full 30-epoch cap ($\sim$525\,s each) with the lowest test accuracies. S5 stopped at epoch 31 ($\sim$1530\,s) with the best test score; S4 ran 60 epochs ($\sim$1882\,s) and reached 0.7674. Parameter count and wall-clock time therefore do not align trivially: a compact network can cost more time per epoch if optimization requires more passes before validation loss plateaus.
 
-At comparable architecture ($[128,64]$), GELU slightly improves accuracy over ReLU and Tanh with similar training cost (Table~\ref{tab:hp}), supporting a modest activation effect beyond compute budget. The same codebase benefits strongly from GPU acceleration for batch matrix operations; absolute seconds vary by device, but \emph{relative} comparisons among the eight runs on a fixed machine illustrate the tradeoff between model capacity, stopping epoch, and test performance.
+At comparable architecture ($[128,64]$), ReLU, Tanh, and GELU differ by about 0.01 in test accuracy (Table~\ref{tab:hp}), so activation choice had limited impact relative to the size ladder. The pipeline uses GPU mixed precision when CUDA is available; absolute seconds vary by device, but relative comparisons among the eight runs on a fixed machine illustrate the tradeoff between model capacity, stopping epoch, and test performance.
 
-Figure~\ref{fig:acc_time} and companion figures (\texttt{size\_ladder\_accuracy\_time.png}, \texttt{activation\_study.png}, \texttt{accuracy\_vs\_parameters.png}) support these claims visually.
+Figure~\ref{fig:acc_time} supports the accuracy-versus-time relationship. Additional plots in \texttt{figures/} cover the size ladder, activation comparison, and accuracy versus parameter count.
 
 \begin{figure}[!htbp]
 \centering
@@ -153,23 +159,26 @@ Figure~\ref{fig:acc_time} and companion figures (\texttt{size\_ladder\_accuracy\
 
 \section{Conclusion}
 
-This study built a reproducible pipeline on seven million binary-labeled rows: stratified 800k/20k train-pool versus test split, 720k/80k fit versus validation inside the pool, z-score normalization fit on fit-only data, and no imputation given clean features. Eight PyTorch MLPs---five deepening/widening ReLU networks plus three fixed-width activation ablations---were trained with early stopping on validation loss. Substantively, accuracy improved with capacity up to a point; the largest ladder member did not beat its predecessor on the test set, and GELU offered the best activation result at moderate width. Accuracy--versus--time analysis shows that smaller networks are not always faster under early stopping. Source code, committed summary artifacts, and figures are available in the project repository.
+This study built a reproducible pipeline on the UCI HIGGS dataset (11 million labeled rows): stratified 2M/20k train-pool versus test split, 1.92M/80k fit versus validation inside the pool, z-score normalization fit on fit-only data, and no imputation given clean features. Eight PyTorch MLPs were trained with early stopping on validation loss: five deepening and widening ReLU networks plus three fixed-width activation ablations. Accuracy improved with capacity through S5; the largest ladder member achieved the best test score at 0.7712. Activation differences at $[128,64]$ were modest. Accuracy-versus-time analysis shows that smaller networks are not always faster when they run to the epoch cap. Source code, committed summary artifacts, and figures are available in the project repository.
 
 \begin{thebibliography}{9}
 \bibitem{dataset}
-Course dataset: \texttt{all\_train.csv}, seven million labeled rows with engineered collider-style features (label, \texttt{f0}--\texttt{f26}, \texttt{mass}).
+D. Whiteson, ``HIGGS Data Set,'' UCI Machine Learning Repository, \url{https://archive.ics.uci.edu/dataset/280/higgs}, CC BY 4.0.
+
+\bibitem{higgs}
+P. Baldi, P. Sadowski, and D. Whiteson, ``Searching for exotic particles in high-energy physics with deep learning,'' \emph{Nature Communications}, 2014.
 
 \bibitem{pytorch}
 A. Paszke et al., ``PyTorch: An Imperative Style, High-Performance Deep Learning Library,'' NeurIPS, 2019.
-
-\bibitem{gelu}
-D. Hendrycks and K. Gimpel, ``Gaussian Error Linear Units (GELUs),'' arXiv:1606.08415, 2016.
 
 \bibitem{earlystop}
 L. Prechelt, ``Early Stopping---But When?'' in \emph{Neural Networks: Tricks of the Trade}, Springer, 1998.
 
 \bibitem{adam}
 D. P. Kingma and J. Ba, ``Adam: A Method for Stochastic Optimization,'' ICLR, 2015.
+
+\bibitem{gelu}
+D. Hendrycks and K. Gimpel, ``Gaussian Error Linear Units (GELUs),'' arXiv:1606.08415, 2016.
 \end{thebibliography}
 
 \end{document}

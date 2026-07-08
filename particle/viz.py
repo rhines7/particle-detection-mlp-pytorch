@@ -127,19 +127,3 @@ def export_figures_from_results(results_path: Path) -> list[Path]:
     saved.append(p4)
 
     return saved
-
-
-def export_static_confusion_matrices() -> list[Path]:
-    """Confusion matrices from the Section 3 retrain (report Table 2)."""
-    # Rows = true class, columns = predicted; support 10k per class.
-    cm_best = np.array([[8604, 1396], [952, 9048]], dtype=int)
-    cm_worst = np.array([[8407, 1593], [1001, 8999]], dtype=int)
-    saved: list[Path] = []
-    for label, cm, name in [
-        ("best", cm_best, "Act_GELU"),
-        ("worst", cm_worst, "S1_1x32"),
-    ]:
-        out = FIGURES_DIR / f"confusion_matrix_{label}.png"
-        plot_confusion_matrix(cm, f"{label}: {name} (test)", out)
-        saved.append(out)
-    return saved
